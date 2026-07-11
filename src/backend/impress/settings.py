@@ -26,6 +26,7 @@ from lasuite.configuration.values import SecretFileValue
 from lasuite.oidc_login.enums import OIDCUserEndpointFormat
 from sentry_sdk.integrations.django import DjangoIntegration
 from sentry_sdk.integrations.logging import ignore_logger
+from django.core.exceptions import ImproperlyConfigured
 
 # pylint: disable=too-many-lines
 
@@ -154,17 +155,49 @@ class Base(Configuration):
 
     SITE_ID = 1
 
-    STORAGES = {
-        "default": {
-            "BACKEND": "storages.backends.s3.S3Storage",
-        },
-        "staticfiles": {
-            "BACKEND": values.Value(
-                "whitenoise.storage.CompressedManifestStaticFilesStorage",
-                environ_name="STORAGES_STATICFILES_BACKEND",
-            ),
-        },
-    }
+    @property
+    def STORAGES(self):
+        """
+        Dynamically configures the storage backend based on the STORAGE_PROVIDER
+        environment variable. Defaults to 's3'.
+        """
+        provider = os.getenv("STORAGE_PROVIDER", "s3").strip().lower()
+
+        if provider == "s3":
+            return {
+                "default": {
+                    "BACKEND": "storages.backends.s3.S3Storage",
+                },
+                "staticfiles": {
+                    "BACKEND": values.Value(
+                        "whitenoise.storage.CompressedManifestStaticFilesStorage",
+                        environ_name="STORAGES_STATICFILES_BACKEND",
+                    ),
+                },
+            }
+
+        elif provider == "gcs":
+            return {
+                "default": {
+                    "BACKEND": "storages.backends.gcloud.GoogleCloudStorage",
+                    "OPTIONS": {
+                        "bucket_name": os.getenv("GS_BUCKET_NAME"),
+                        "project_id": os.getenv("GS_PROJECT_ID"),
+                    },
+                },
+                "staticfiles": {
+                    "BACKEND": values.Value(
+                        "whitenoise.storage.CompressedManifestStaticFilesStorage",
+                        environ_name="STORAGES_STATICFILES_BACKEND",
+                    ),
+                },
+            }
+
+        else:
+            raise ImproperlyConfigured(
+                f"Invalid STORAGE_PROVIDER: '{provider}'. "
+                "Must be 's3' or 'gcs'."
+            )
 
     # Media
     AWS_S3_ENDPOINT_URL = values.Value(
@@ -188,6 +221,12 @@ class Base(Configuration):
         "s3v4",
         environ_name="AWS_S3_SIGNATURE_VERSION",
         environ_prefix=None,
+    )
+    GS_BUCKET_NAME = values.Value(
+        environ_name="GS_BUCKET_NAME", environ_prefix=None
+    )
+    GS_PROJECT_ID = values.Value(
+        environ_name="GS_PROJECT_ID", environ_prefix=None
     )
 
     # Document images
